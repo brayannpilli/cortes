@@ -4,12 +4,19 @@
 # Pide solo el codigo de instalacion (lo eligio quien publica Cortes). Se puede volver a ejecutar para actualizar.
 # Este archivo va sin acentos a proposito: asi funciona igual al pegarlo con irm | iex.
 # Opcional: CORTES_DEST cambia la carpeta; CORTES_CODIGO y CORTES_PAQUETE sirven para pruebas sin preguntas.
+# CORTES_AUTO=1: actualizacion sola (la lanza en-linea.ps1): sin preguntas, usa el codigo guardado.
 $ErrorActionPreference = "Continue"
 $Paquete = if ($env:CORTES_PAQUETE) { $env:CORTES_PAQUETE } else { "https://raw.githubusercontent.com/brayannpilli/cortes/main/paquete.bin" }
 $Dest = if ($env:CORTES_DEST) { $env:CORTES_DEST } else { Join-Path ([Environment]::GetFolderPath("Desktop")) "Cortes" }
 $Prueba = [bool]$env:CORTES_CODIGO
+$Auto = $env:CORTES_AUTO -eq "1"
 $Guardado = Join-Path $env:LOCALAPPDATA "Cortes\codigo.bin"
 
+# Enciende Cortes sin ventana (en actualizacion sola, sin abrir el navegador).
+function Encender {
+  $extra = if ($Auto) { " -Inicio" } else { "" }
+  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $Dest 'scripts\en-linea.ps1')`" -Oculto$extra"
+}
 function Paso($t) { Write-Host ""; Write-Host "== $t" -ForegroundColor Cyan }
 function Refrescar-Path { $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User") }
 function Tiene($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
@@ -61,6 +68,8 @@ for ($intento = 0; $intento -lt 3 -and -not $zip; $intento++) {
   elseif ($intento -eq 0 -and (Test-Path $Guardado)) {
     $ss = Get-Content $Guardado | ConvertTo-SecureString
     $codigo = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($ss))
+  } elseif ($Auto) {
+    Write-Host "  Sin codigo guardado: la actualizacion sola no puede seguir." -ForegroundColor Yellow; break
   } else {
     $ss = Read-Host "  Codigo de instalacion" -AsSecureString
     $codigo = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($ss))
@@ -131,12 +140,17 @@ npm.cmd ci --no-audit --no-fund --loglevel=error
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $Dest "node_modules\.bin\tsc.cmd"))) {
   Write-Host "  Reintentando la instalacion de paquetes de Node..." -ForegroundColor Yellow
   npm.cmd install --no-audit --no-fund --loglevel=error
-  if ($LASTEXITCODE -ne 0) { Write-Host "No se pudieron instalar los paquetes de Node. Revisa la conexion y vuelve a pegar la linea." -ForegroundColor Red; return }
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "No se pudieron instalar los paquetes de Node. Revisa la conexion y vuelve a pegar la linea." -ForegroundColor Red
+    if ($Auto) { Encender }  # se intenta seguir funcionando; la proxima revision reintenta
+    return
+  }
 }
 
 if (-not $Prueba) {
   Paso "IA local opcional (Ollama)"
   if (Tiene "ollama") { Write-Host "  Ollama ya esta." }
+  elseif ($Auto) { Write-Host "  (actualizacion sola: no se pregunta)" }
   else {
     Write-Host "  Ollama es un respaldo gratis cuando Gemini esta saturado. Descarga unos 3,7 GB (programa + modelo qwen3:4b)."
     $r = Read-Host "  Instalar Ollama? (s/N)"
@@ -159,10 +173,12 @@ if (-not $Prueba) {
   $s.Save()
 }
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+# Version instalada: en-linea.ps1 la compara con version.txt del repositorio para actualizarse solo.
+if ($secretos.paquete) { Set-Content (Join-Path $Dest "data\version.txt") $secretos.paquete -NoNewline -Encoding ascii }
 
 if (-not $Prueba) {
   # Se enciende ya con la version nueva (sin ventana); al estar listo abre el link fijo en el navegador.
-  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $Dest 'scripts\en-linea.ps1')`" -Oculto"
+  Encender
   Write-Host ""
   Write-Host "Encendiendo Cortes... en 1-2 minutos se abre el link en el navegador." -ForegroundColor Cyan
   Write-Host "Tus videos de la nube se bajan solos en segundo plano (la primera vez tarda unos minutos)."
